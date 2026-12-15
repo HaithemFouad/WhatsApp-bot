@@ -1,0 +1,170 @@
+{
+  "name": "OpenWA Academy Automation (Subscriptions + Support Routing)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "academy-subscription-expired",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-sub-expired",
+      "name": "Webhook: Subscription Expired",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://openwa-api:2785/api/sessions/{{ $json.body.sessionId }}/messages/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.OPENWA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chatId\": \"{{ $json.body.parentPhone }}@c.us\",\n  \"text\": \"مرحباً، انتهى اشتراككم في الأكاديمية ولم يتم التجديد بعد التنبيهات السابقة. سيتم إزالة الأرقام المسجلة من المجموعات، ويمكنكم التواصل معنا في أي وقت لإعادة التفعيل.\"\n}",
+        "options": {}
+      },
+      "id": "http-send-expiry-notice",
+      "name": "OpenWA: Send Final Notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://openwa-api:2785/api/sessions/{{ $('Webhook: Subscription Expired').item.json.body.sessionId }}/groups/participants/bulk-remove",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.OPENWA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"participants\": {{ JSON.stringify($('Webhook: Subscription Expired').item.json.body.participants) }},\n  \"groupIds\": {{ JSON.stringify($('Webhook: Subscription Expired').item.json.body.groupIds || []) }},\n  \"allGroups\": {{ $('Webhook: Subscription Expired').item.json.body.groupIds?.length ? false : true }}\n}",
+        "options": {}
+      },
+      "id": "http-bulk-remove",
+      "name": "OpenWA: Bulk Remove Parent & Children",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 240]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "openwa-inbound",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-openwa-inbound",
+      "name": "Webhook: OpenWA Inbound Message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 500]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.data?.body || '' }}",
+              "operation": "regex",
+              "value2": "(خدمة العملاء|موظف|دعم|مساعدة|support|agent)"
+            }
+          ]
+        }
+      },
+      "id": "if-asks-support",
+      "name": "IF: Asked for Support / Agent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [500, 500]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://openwa-api:2785/api/sessions/{{ $('Webhook: OpenWA Inbound Message').item.json.body.sessionId }}/messages/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.OPENWA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chatId\": \"{{ $env.DEDICATED_AGENT_PHONE }}@c.us\",\n  \"text\": \"طلب خدمة عملاء جديد من: {{ $('Webhook: OpenWA Inbound Message').item.json.body.data.from }}\\nالرسالة: {{ $('Webhook: OpenWA Inbound Message').item.json.body.data.body }}\"\n}",
+        "options": {}
+      },
+      "id": "http-notify-agent",
+      "name": "OpenWA: Forward to Dedicated Employee",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 480]
+    }
+  ],
+  "connections": {
+    "Webhook: Subscription Expired": {
+      "main": [
+        [
+          {
+            "node": "OpenWA: Send Final Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenWA: Send Final Notice": {
+      "main": [
+        [
+          {
+            "node": "OpenWA: Bulk Remove Parent & Children",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: OpenWA Inbound Message": {
+      "main": [
+        [
+          {
+            "node": "IF: Asked for Support / Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Asked for Support / Agent": {
+      "main": [
+        [
+          {
+            "node": "OpenWA: Forward to Dedicated Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
